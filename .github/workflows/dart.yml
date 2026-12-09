@@ -1,5 +1,8 @@
 name: Dart CI
 
+permissions:
+  contents: read
+
 on:
   # Run on PRs and pushes to the default branch.
   push:
@@ -23,6 +26,8 @@ jobs:
         sdk: [dev]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b
         with:
           sdk: ${{ matrix.sdk }}
@@ -50,6 +55,8 @@ jobs:
         sdk: [2.17.0, dev]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
       - uses: dart-lang/setup-dart@2286a0c042b44434fe26d292bbce8d34f7ec662b
         with:
           sdk: ${{ matrix.sdk }}
