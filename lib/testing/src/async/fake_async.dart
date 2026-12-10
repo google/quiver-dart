@@ -214,12 +214,12 @@ class _FakeAsync implements FakeAsync {
   @override
   int get microtaskCount => _microtasks.length;
 
-  ZoneSpecification get _zoneSpec => ZoneSpecification(
-          createTimer: (_, __, ___, Duration duration, Function callback) {
-        return _createTimer(duration, callback, false);
+  ZoneSpecification get _zoneSpec => ZoneSpecification(createTimer:
+          (_, __, Zone zone, Duration duration, void Function() callback) {
+        return _createTimer(duration, zone, callback, false);
       }, createPeriodicTimer:
-              (_, __, ___, Duration duration, Function callback) {
-        return _createTimer(duration, callback, true);
+          (_, __, Zone zone, Duration duration, void Function(Timer) callback) {
+        return _createTimer(duration, zone, callback, true);
       }, scheduleMicrotask: (_, __, Zone zone, void Function() microtask) {
         _microtasks.add(() => zone.runGuarded(microtask));
       });
@@ -239,8 +239,9 @@ class _FakeAsync implements FakeAsync {
     }
   }
 
-  Timer _createTimer(Duration duration, Function callback, bool isPeriodic) {
-    var timer = _FakeTimer._(duration, callback, isPeriodic, this);
+  Timer _createTimer(
+      Duration duration, Zone zone, Function callback, bool isPeriodic) {
+    var timer = _FakeTimer._(duration, zone, callback, isPeriodic, this);
     _timers.add(timer);
     return timer;
   }
@@ -255,11 +256,12 @@ class _FakeAsync implements FakeAsync {
     assert(timer.isActive);
     _elapseTo(timer._nextCall);
     if (timer._isPeriodic) {
-      timer._callback(timer);
+      timer._zone
+          .runUnaryGuarded(timer._callback as void Function(Timer), timer);
       timer._nextCall += timer._duration;
     } else {
       _timers.remove(timer);
-      timer._callback();
+      timer._zone.runGuarded(timer._callback as void Function());
     }
   }
 
@@ -275,13 +277,15 @@ class _FakeAsync implements FakeAsync {
 }
 
 class _FakeTimer implements Timer {
-  _FakeTimer._(Duration duration, this._callback, this._isPeriodic, this._time)
+  _FakeTimer._(Duration duration, this._zone, this._callback, this._isPeriodic,
+      this._time)
       : _duration = duration < _minDuration ? _minDuration : duration,
         _creationStackTrace = StackTrace.current {
     _nextCall = _time._elapsed + _duration;
   }
 
   final Duration _duration;
+  final Zone _zone;
   final Function _callback;
   final bool _isPeriodic;
   final _FakeAsync _time;
