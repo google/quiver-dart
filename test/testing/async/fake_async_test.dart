@@ -420,6 +420,143 @@ void main() {
           expect(log, [1]);
         });
       });
+
+      test('should run microtasks in the zone they were scheduled in', () {
+        late Zone fakeZone;
+        final async = FakeAsync()
+          ..run((_) {
+            fakeZone = Zone.current;
+          });
+        Zone? directZone;
+        fakeZone.scheduleMicrotask(() {
+          directZone = Zone.current;
+        });
+        async.flushMicrotasks();
+        expect(directZone, same(fakeZone));
+
+        final observedValues = <Object?>[];
+        async.run((_) {
+          runZoned(() {
+            scheduleMicrotask(() {
+              observedValues.add(Zone.current[#tag]);
+            });
+          }, zoneValues: {#tag: 'flush'});
+          async.flushMicrotasks();
+
+          runZoned(() {
+            scheduleMicrotask(() {
+              observedValues.add(Zone.current[#tag]);
+            });
+          }, zoneValues: {#tag: 'elapse'});
+          async.elapse(Duration.zero);
+        });
+        expect(observedValues, ['flush', 'elapse']);
+
+        Stream<int> countStream() async* {
+          expect(Zone.current[#streamTag], 'generator');
+          yield 1;
+          expect(Zone.current[#streamTag], 'generator');
+          yield 2;
+        }
+
+        final events = <int>[];
+        late StreamSubscription<int> subscription;
+        async.run((_) {
+          runZoned(() {
+            subscription = countStream().listen(events.add);
+          }, zoneValues: {#streamTag: 'generator'});
+        });
+        async.flushMicrotasks();
+        expect(events, [1, 2]);
+        subscription.cancel();
+      });
+
+      test(
+          'should preserve Zone registerCallback and run protocol for '
+          'microtasks', () {
+        var registerCount = 0;
+        final log = <String>[];
+        late FakeAsync async;
+        late Zone fakeZone;
+        runZoned(() {
+          async = FakeAsync();
+          async.run((_) {
+            fakeZone = Zone.current;
+          });
+        },
+            zoneSpecification: ZoneSpecification(
+              registerCallback: <R>(self, parent, zone, f) {
+                final id = ++registerCount;
+                log.add('register:$id');
+                final registered = parent.registerCallback(zone, f);
+                return () {
+                  log.add('call:$id');
+                  return registered();
+                };
+              },
+              run: <R>(self, parent, zone, f) {
+                log.add('run');
+                return parent.run(zone, f);
+              },
+            ));
+
+        fakeZone.run(() {
+          log.clear();
+          scheduleMicrotask(() {
+            log.add('body:top');
+          });
+        });
+        expect(log, ['register:1']);
+        log.clear();
+
+        async.flushMicrotasks();
+        expect(log.sublist(log.length - 3), ['run', 'call:1', 'body:top']);
+        log.clear();
+
+        fakeZone.scheduleMicrotask(() {
+          log.add('body:direct');
+        });
+        expect(log, isEmpty);
+
+        async.flushMicrotasks();
+        expect(log, ['run', 'body:direct']);
+      });
+
+      test(
+          'should route uncaught microtask errors to the scheduled zone and '
+          'continue flushing', () {
+        final async = FakeAsync();
+        final errors = <Object>[];
+        final log = <String>[];
+        late Zone guardedFakeZone;
+        async.run((_) {
+          runZonedGuarded(() {
+            guardedFakeZone = Zone.current;
+          }, (error, _) {
+            errors.add(error);
+          });
+        });
+
+        guardedFakeZone.scheduleMicrotask(() {
+          log.add('first');
+          throw StateError('direct microtask error');
+        });
+        guardedFakeZone.run(() {
+          scheduleMicrotask(() {
+            log.add('second');
+            throw StateError('top-level microtask error');
+          });
+          scheduleMicrotask(() {
+            log.add('third');
+          });
+        });
+
+        async.flushMicrotasks();
+        expect(log, ['first', 'second', 'third']);
+        expect(errors, hasLength(2));
+        expect(errors[0], isA<StateError>());
+        expect(errors[1], isA<StateError>());
+      });
     });
 
     group('flushTimers', () {
@@ -661,6 +798,188 @@ void main() {
           expect(timer.isActive, isFalse,
               reason: 'is not active after executing callback');
         });
+      });
+
+      test('should run timers in the zone they were created in', () {
+        late Zone fakeZone;
+        final async = FakeAsync()
+          ..run((_) {
+            fakeZone = Zone.current;
+          });
+        Zone? directTimerZone;
+        Zone? directPeriodicZone;
+        fakeZone.createTimer(const Duration(seconds: 1), () {
+          directTimerZone = Zone.current;
+        });
+        late Timer directPeriodic;
+        directPeriodic =
+            fakeZone.createPeriodicTimer(const Duration(seconds: 1), (timer) {
+          directPeriodicZone = Zone.current;
+          timer.cancel();
+        });
+        async.elapse(const Duration(seconds: 1));
+        expect(directTimerZone, same(fakeZone));
+        expect(directPeriodicZone, same(fakeZone));
+        expect(directPeriodic.isActive, isFalse);
+
+        final observedValues = <Object?>[];
+        async.run((_) {
+          runZoned(() {
+            Zone.current.createTimer(const Duration(seconds: 1), () {
+              observedValues.add(Zone.current[#tag]);
+            });
+            Zone.current.createPeriodicTimer(const Duration(seconds: 1),
+                (timer) {
+              observedValues.add(Zone.current[#tag]);
+              timer.cancel();
+            });
+          }, zoneValues: {#tag: 'child'});
+          async.elapse(const Duration(seconds: 1));
+
+          runZoned(() {
+            Zone.current.createTimer(const Duration(seconds: 1), () {
+              observedValues.add(Zone.current[#tag]);
+            });
+          }, zoneValues: {#tag: 'flush'});
+          async.flushTimers(flushPeriodicTimers: false);
+        });
+        expect(observedValues, ['child', 'child', 'flush']);
+      });
+
+      test('should preserve Zone registerCallback and run protocol for timers',
+          () {
+        var registerCount = 0;
+        final log = <String>[];
+        late FakeAsync async;
+        late Zone fakeZone;
+        runZoned(() {
+          async = FakeAsync();
+          async.run((_) {
+            fakeZone = Zone.current;
+          });
+        },
+            zoneSpecification: ZoneSpecification(
+              registerCallback: <R>(self, parent, zone, f) {
+                final id = ++registerCount;
+                log.add('r0:$id');
+                final registered = parent.registerCallback(zone, f);
+                return () {
+                  log.add('call0:$id');
+                  return registered();
+                };
+              },
+              registerUnaryCallback: <R, T>(self, parent, zone, f) {
+                final id = ++registerCount;
+                log.add('r1:$id');
+                final registered = parent.registerUnaryCallback(zone, f);
+                return (arg) {
+                  log.add('call1:$id');
+                  return registered(arg);
+                };
+              },
+              run: <R>(self, parent, zone, f) {
+                log.add('run0');
+                return parent.run(zone, f);
+              },
+              runUnary: <R, T>(self, parent, zone, f, arg) {
+                log.add('run1');
+                return parent.runUnary(zone, f, arg);
+              },
+            ));
+
+        fakeZone.run(() {
+          log.clear();
+          Timer(const Duration(seconds: 1), () {
+            log.add('body:timer');
+          });
+        });
+        expect(log, ['r0:1']);
+        log.clear();
+
+        async.elapse(const Duration(seconds: 1));
+        expect(log.sublist(log.length - 3), ['run0', 'call0:1', 'body:timer']);
+        log.clear();
+
+        fakeZone.run(() {
+          log.clear();
+          Timer.periodic(const Duration(seconds: 1), (timer) {
+            log.add('body:periodic');
+            timer.cancel();
+          });
+        });
+        expect(log, ['r1:2']);
+        log.clear();
+
+        async.elapse(const Duration(seconds: 1));
+        expect(
+            log.sublist(log.length - 3), ['run1', 'call1:2', 'body:periodic']);
+        log.clear();
+
+        fakeZone.createTimer(const Duration(seconds: 1), () {
+          log.add('body:direct_timer');
+        });
+        expect(log, isEmpty);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(log, ['run0', 'body:direct_timer']);
+        log.clear();
+
+        fakeZone.createPeriodicTimer(const Duration(seconds: 1), (timer) {
+          log.add('body:direct_periodic');
+          timer.cancel();
+        });
+        expect(log, isEmpty);
+
+        async.elapse(const Duration(seconds: 1));
+        expect(log, ['run1', 'body:direct_periodic']);
+      });
+
+      test(
+          'should route uncaught timer errors to the created zone and '
+          'continue elapsing', () {
+        final async = FakeAsync();
+        final errors = <Object>[];
+        final log = <String>[];
+        late Zone guardedFakeZone;
+        async.run((_) {
+          runZonedGuarded(() {
+            guardedFakeZone = Zone.current;
+          }, (error, _) {
+            errors.add(error);
+          });
+        });
+
+        guardedFakeZone.createTimer(const Duration(seconds: 1), () {
+          log.add('direct_timer');
+          throw StateError('direct timer error');
+        });
+        var periodicCalls = 0;
+        guardedFakeZone.createPeriodicTimer(const Duration(seconds: 1),
+            (timer) {
+          periodicCalls++;
+          log.add('direct_periodic:$periodicCalls');
+          if (periodicCalls == 1) {
+            throw StateError('direct periodic error');
+          }
+          timer.cancel();
+        });
+        guardedFakeZone.createTimer(const Duration(seconds: 2), () {
+          log.add('after_errors');
+        });
+
+        async.elapse(const Duration(seconds: 2));
+        // Verify elapse did not leave _elapsingTo stuck after timer errors.
+        async.elapse(const Duration(seconds: 1));
+
+        expect(log, [
+          'direct_timer',
+          'direct_periodic:1',
+          'direct_periodic:2',
+          'after_errors',
+        ]);
+        expect(errors, hasLength(2));
+        expect(errors[0], isA<StateError>());
+        expect(errors[1], isA<StateError>());
       });
     });
   });
