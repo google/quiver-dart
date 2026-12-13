@@ -91,6 +91,33 @@ void main() {
       expect(await futures, equals(['bar', 'bar']));
     });
 
+    test('invalidating a pending load prevents it from refilling the cache',
+        () async {
+      final loader = Completer<String>();
+      final result = cache.get('foo', ifAbsent: (_) => loader.future);
+      await cache.invalidate('foo');
+
+      loader.complete('old');
+      expect(await result, 'old');
+      expect(await cache.get('foo'), isNull);
+    });
+
+    test('an invalidated load cannot displace a newer load', () async {
+      final first = Completer<String>();
+      final second = Completer<String>();
+      final original = cache.get('foo', ifAbsent: (_) => first.future);
+      await cache.invalidate('foo');
+      final replacement = cache.get('foo', ifAbsent: (_) => second.future);
+
+      first.complete('old');
+      expect(await original, 'old');
+      final concurrent = cache.get('foo');
+      second.complete('new');
+      expect(await replacement, 'new');
+      expect(await concurrent, 'new');
+      expect(await cache.get('foo'), 'new');
+    });
+
     test('should not cache a failed request', () async {
       int count = 0;
 

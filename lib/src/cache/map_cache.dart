@@ -38,7 +38,7 @@ class MapCache<K, V> implements Cache<K, V> {
 
   /// Map of outstanding ifAbsent calls used to prevent concurrent loads of the
   /// same key.
-  final _outstanding = <K, FutureOr<V>>{};
+  final _outstanding = <K, Future<V>>{};
 
   @override
   Future<V?> get(K key, {Loader<K, V>? ifAbsent}) async {
@@ -50,18 +50,20 @@ class MapCache<K, V> implements Cache<K, V> {
       return _outstanding[key];
     }
     if (ifAbsent != null) {
-      var futureOr = ifAbsent(key);
-      _outstanding[key] = futureOr;
-      V v;
+      final load = Future<V>.value(ifAbsent(key));
+      _outstanding[key] = load;
       try {
-        v = await futureOr;
+        final value = await load;
+        // The key may have been invalidated and loaded again while waiting.
+        if (identical(_outstanding[key], load)) {
+          _map[key] = value;
+        }
+        return value;
       } finally {
-        // Always remove key from [_outstanding] to prevent returning the
-        // failed result again.
-        _outstanding.remove(key);
+        if (identical(_outstanding[key], load)) {
+          _outstanding.remove(key);
+        }
       }
-      _map[key] = v;
-      return v;
     }
     return null;
   }
@@ -73,6 +75,7 @@ class MapCache<K, V> implements Cache<K, V> {
 
   @override
   Future<void> invalidate(K key) async {
+    _outstanding.remove(key);
     _map.remove(key);
   }
 }
