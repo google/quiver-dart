@@ -1,5 +1,6 @@
 ## 3.2.3-wip
 
+- Prevent pending loads from repopulating invalidated `MapCache` entries.
 - Deprecate all `hash` functions. Use functions in `Object` instead.
 - Fix: Escape `*` and `?` regex quantifiers in `escapeRegex` via
   `RegExp.escape`.
