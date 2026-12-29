@@ -8,6 +8,7 @@
 - Implement `whereType` on `Multimap` value collections.
 - Execute `FakeAsync` microtasks and timers in the `Zone` in which they were
   scheduled.
+- Implement `HashBiMap.cast` as a checked view that keeps the inverse in sync.
 
 ## 3.2.2
 

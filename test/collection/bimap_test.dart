@@ -96,6 +96,30 @@ void main() {
       expect(map.inverse[v2], k2);
     });
 
+    test('cast should keep the map and its inverse in sync', () {
+      final view = map.cast<Object, num>();
+      map.inverse[v1] = k1;
+      expect(view[k1], v1);
+
+      view[k1] = v2;
+      expect(map.inverse.containsKey(v1), isFalse);
+      expect(map.inverse[v2], k1);
+      expect(() => view[k2] = v2, throwsArgumentError);
+      expect(view.remove(k1), v2);
+      expect(map.inverse, isEmpty);
+    });
+
+    test('cast should check types on access', () {
+      map[k1] = v1;
+      final narrow = map.cast<String, String>();
+      expect(() => narrow[k1], throwsA(isA<TypeError>()));
+
+      final wide = map.cast<Object, num>();
+      expect(() => wide[k2] = 1.5, throwsA(isA<TypeError>()));
+      expect(() => wide[2] = v2, throwsA(isA<TypeError>()));
+      expect(map.inverse, {v1: k1});
+    });
+
     test('should allow overwriting existing keys', () {
       map[k1] = v1;
       map[k1] = v2;
