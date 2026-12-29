@@ -102,10 +102,7 @@ class HashBiMap<K, V> implements BiMap<K, V> {
   }
 
   @override
-  Map<K2, V2> cast<K2, V2>() {
-    // TODO(cbracken): Dart 2.0 requires this method to be implemented.
-    throw UnimplementedError('cast');
-  }
+  Map<K2, V2> cast<K2, V2>() => Map.castFrom<K, V, K2, V2>(this);
 
   @override
   Iterable<MapEntry<K, V>> get entries => _map.entries;
