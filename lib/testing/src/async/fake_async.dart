@@ -33,9 +33,9 @@ import 'package:clock/clock.dart';
 /// Example:
 ///
 ///     test('testedFunc', () {
-///       FakeAsync().run((async) {
-///         testedFunc(clock: async.getClock(initialTime));
-///         async.elapse(duration);
+///       FakeAsync().run((fakeAsync) {
+///         testedFunc(clock: fakeAsync.getClock(initialTime));
+///         fakeAsync.elapse(duration);
 ///         expect(...)
 ///       });
 ///     });
